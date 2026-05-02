@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mestre da Tabuada</title>
+    <style>
+        :root {
+            --primary: #4a90e2;
+            --success: #2ecc71;
+            --danger: #e74c3c;
+            --dark: #2c3e50;
+            --light: #ecf0f1;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: var(--light);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        #game-container {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            padding: 2rem;
+            border-radius: 20px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+            text-align: center;
+            width: 90%;
+            max-width: 500px;
+            position: relative;
+        }
+
+        .hidden { display: none !important; }
+
+        h1 { font-size: 2.5rem; margin-bottom: 1rem; text-shadow: 2px 2px var(--dark); }
+        
+        .stats { display: flex; justify-content: space-around; margin-bottom: 1rem; font-weight: bold; }
+
+        #timer-bar {
+            width: 100%;
+            height: 10px;
+            background: #eee;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+
+        #timer-fill {
+            height: 100%;
+            background: var(--success);
+            width: 100%;
+            transition: width 0.1s linear;
+        }
+
+        #question { font-size: 3rem; margin: 20px 0; font-weight: bold; }
+
+        .options-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+
+        button {
+            padding: 15px;
+            font-size: 1.2rem;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: transform 0.2s, background 0.2s;
+            background: var(--light);
+            color: var(--dark);
+            font-weight: bold;
+        }
+
+        button:hover { transform: scale(1.05); background: #fff; }
+        
+        .btn-menu { background: var(--primary); color: white; width: 100%; margin-top: 10px; }
+
+        #overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+
+        input {
+            padding: 10px;
+            border-radius: 5px;
+            border: none;
+            margin-bottom: 10px;
+            width: 80%;
+        }
+
+        table { width: 100%; margin-top: 20px; border-collapse: collapse; }
+        th, td { border-bottom: 1px solid #555; padding: 10px; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="menu-screen">
+            <h1>Tabuada Game</h1>
+            <input type="text" id="player-name" placeholder="Digite seu nome...">
+            <button class="btn-menu" onclick="startGame()">Iniciar Novo Jogo</button>
+            <button class="btn-menu" onclick="resumeGame()" id="btn-resume" style="display:none">Continuar Progresso</button>
+            <button class="btn-menu" onclick="showRecords()">Records</button>
+        </div>
+
+        <div id="game-screen" class="hidden">
+            <div class="stats">
+                <span>Nível: <span id="lvl-display">1</span></span>
+                <span>Pontos: <span id="pts-display">0</span></span>
+            </div>
+            <div id="timer-bar"><div id="timer-fill"></div></div>
+            <div id="question">2 x 2 = ?</div>
+            <div class="options-grid" id="options">
+                </div>
+        </div>
+
+        <div id="records-screen" class="hidden">
+            <h2>Melhores Pontuações</h2>
+            <table id="records-table">
+                <thead><tr><th>Nome</th><th>Pontos</th></tr></thead>
+                <tbody></tbody>
+            </table>
+            <button class="btn-menu" onclick="showMenu()">Voltar</button>
+        </div>
+    </div>
+
+    <div id="overlay" class="hidden">
+        <h1 id="overlay-msg">Parabéns!</h1>
+        <button class="btn-menu" style="width:200px" onclick="nextLevel()">Próximo Nível</button>
+    </div>
+
+    <script>
+        // --- Configurações de Som (Web Audio API) ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playTone(freq, type, duration) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        const sounds = {
+            correct: () => { playTone(600, 'sine', 0.3); playTone(900, 'sine', 0.5); },
+            wrong: () => { playTone(150, 'sawtooth', 0.5); },
+            levelUp: () => { [440, 554, 659, 880].forEach((f, i) => setTimeout(() => playTone(f, 'square', 0.4), i * 100)); }
+        };
+
+        // --- Lógica do Jogo ---
+        let gameState = {
+            name: "",
+            level: 1,
+            points: 0,
+            currentQuestions: [],
+            correctInLevel: 0,
+            timer: null,
+            timeLeft: 100
+        };
+
+        function saveGame() {
+            localStorage.setItem('tabuada_save', JSON.stringify(gameState));
+        }
+
+        function checkResume() {
+            const save = localStorage.getItem('tabuada_save');
+            if (save) document.getElementById('btn-resume').style.display = 'block';
+        }
+
+        function startGame() {
+            const nameInput = document.getElementById('player-name').value;
+            if (!nameInput) return alert("Digite seu nome!");
+            
+            gameState = { name: nameInput, level: 1, points: 0, correctInLevel: 0 };
+            initLevel();
+        }
+
+        function resumeGame() {
+            gameState = JSON.parse(localStorage.getItem('tabuada_save'));
+            initLevel();
+        }
+
+        function initLevel() {
+            document.getElementById('menu-screen').classList.add('hidden');
+            document.getElementById('game-screen').classList.remove('hidden');
+            document.getElementById('lvl-display').innerText = gameState.level;
+            document.getElementById('pts-display').innerText = gameState.points;
+            
+            // Cria lista de perguntas do nível (ex: 1x0 até 1x10)
+            gameState.currentQuestions = [];
+            for(let i=0; i<=10; i++) gameState.currentQuestions.push(i);
+            gameState.currentQuestions.sort(() => Math.random() - 0.5);
+            
+            gameState.correctInLevel = 0;
+            nextQuestion();
+        }
+
+        function nextQuestion() {
+            if (gameState.currentQuestions.length === 0) {
+                showLevelUp();
+                return;
+            }
+
+            const currentMult = gameState.currentQuestions.pop();
+            const correctAnswer = gameState.level * currentMult;
+            
+            document.getElementById('question').innerText = `${gameState.level} x ${currentMult} = ?`;
+            
+            // Gerar Opções
+            const options = new Set([correctAnswer]);
+            while(options.size < 4) {
+                const fake = Math.max(0, correctAnswer + Math.floor(Math.random() * 10) - 5);
+                options.add(fake);
+            }
+
+            const optionsDiv = document.getElementById('options');
+            optionsDiv.innerHTML = '';
+            Array.from(options).sort(() => Math.random() - 0.5).forEach(opt => {
+                const btn = document.createElement('button');
+                btn.innerText = opt;
+                btn.onclick = () => checkAnswer(opt === correctAnswer);
+                optionsDiv.appendChild(btn);
+            });
+
+            startTimer();
+        }
+
+        function startTimer() {
+            clearInterval(gameState.timer);
+            let timeLeft = 100;
+            const bar = document.getElementById('timer-fill');
+            
+            gameState.timer = setInterval(() => {
+                timeLeft -= 1.5; // Velocidade do tempo
+                bar.style.width = timeLeft + "%";
+                if (timeLeft <= 0) {
+                    clearInterval(gameState.timer);
+                    gameOver();
+                }
+            }, 100);
+        }
+
+        function checkAnswer(isCorrect) {
+            clearInterval(gameState.timer);
+            if (isCorrect) {
+                sounds.correct();
+                gameState.points += 10 * gameState.level;
+                gameState.correctInLevel++;
+                document.getElementById('pts-display').innerText = gameState.points;
+                saveGame();
+                nextQuestion();
+            } else {
+                gameOver();
+            }
+        }
+
+        function showLevelUp() {
+            sounds.levelUp();
+            const overlay = document.getElementById('overlay');
+            const msg = document.getElementById('overlay-msg');
+            msg.innerText = `Parabéns ${gameState.name}! Você subiu para o nível ${gameState.level + 1}`;
+            overlay.classList.remove('hidden');
+        }
+
+        function nextLevel() {
+            gameState.level++;
+            document.getElementById('overlay').classList.add('hidden');
+            saveGame();
+            initLevel();
+        }
+
+        function gameOver() {
+            sounds.wrong();
+            alert(`GAME OVER! ${gameState.name}, você fez ${gameState.points} pontos.`);
+            saveRecord(gameState.name, gameState.points);
+            gameState = { name: "", level: 1, points: 0 };
+            localStorage.removeItem('tabuada_save');
+            showMenu();
+        }
+
+        function saveRecord(name, pts) {
+            let records = JSON.parse(localStorage.getItem('tabuada_records') || '[]');
+            records.push({name, pts});
+            records.sort((a,b) => b.pts - a.pts);
+            records = records.slice(0, 5);
+            localStorage.setItem('tabuada_records', JSON.stringify(records));
+        }
+
+        function showRecords() {
+            document.getElementById('menu-screen').classList.add('hidden');
+            document.getElementById('records-screen').classList.remove('hidden');
+            const tbody = document.querySelector('#records-table tbody');
+            const records = JSON.parse(localStorage.getItem('tabuada_records') || '[]');
+            tbody.innerHTML = records.map(r => `<tr><td>${r.name}</td><td>${r.pts}</td></tr>`).join('');
+        }
+
+        function showMenu() {
+            document.getElementById('records-screen').classList.add('hidden');
+            document.getElementById('game-screen').classList.add('hidden');
+            document.getElementById('menu-screen').classList.remove('hidden');
+            checkResume();
+        }
+
+        checkResume();
+    </script>
+</body>
+</html>
